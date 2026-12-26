@@ -1,0 +1,143 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OBA International Ltd — Firestore Security Rules
+// • Customers can only read/write their own records.
+// • Admins (users/{uid}.role == "admin") have full access.
+// • Public read access is limited to active services, FAQs and site settings.
+// • Payments are created/updated ONLY by server-side functions (Admin SDK),
+//   which bypass these rules — clients can never mark a payment as paid.
+// ─────────────────────────────────────────────────────────────────────────────
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ── User profiles ──────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      // A user may create their own profile once (on registration).
+      allow create: if isOwner(userId)
+        && request.resource.data.role == 'customer';
+      // Users can update their own profile but can never change their role.
+      allow update: if (isOwner(userId) && request.resource.data.role == 'customer')
+        || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── Bookings ───────────────────────────────────────────────────────────
+    match /bookings/{bookingId} {
+      // Guests may submit a booking request (userId may be null for guests).
+      // Field-level validation keeps garbage and privilege escalation out.
+      allow create: if request.resource.data.status == 'Pending Review'
+        && (request.resource.data.userId == null || isOwner(request.resource.data.userId))
+        && request.resource.data.keys().hasAll([
+             'reference', 'fullName', 'email', 'phone', 'pickupCountry',
+             'pickupAddress', 'destinationCountry', 'destinationAddress',
+             'shipmentType', 'packageDescription', 'weightKg',
+             'numberOfPackages', 'preferredPickupDate', 'status'
+           ])
+        && request.resource.data.reference is string
+        && request.resource.data.reference.size() <= 40
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 3
+        && request.resource.data.email.matches('.+@.+\\..+')
+        && request.resource.data.weightKg is number
+        && request.resource.data.weightKg > 0
+        && request.resource.data.numberOfPackages is number
+        && request.resource.data.numberOfPackages >= 1
+        && !request.resource.data.keys().hasAny(['paymentStatus', 'paid', 'amountPaid']);
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      // Customers can only cancel their own pending bookings.
+      allow update: if isAdmin()
+        || (isOwner(resource.data.userId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['status'])
+            && request.resource.data.status == 'Cancelled');
+      allow delete: if isAdmin();
+    }
+
+    // ── Quotations ─────────────────────────────────────────────────────────
+    match /quotations/{quotationId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Shipments ──────────────────────────────────────────────────────────
+    match /shipments/{shipmentId} {
+      // Public tracking: anyone may read a shipment by ID (the tracking page
+      // queries by trackingNumber — see note in README about hardening this
+      // with a server-side tracking endpoint for production).
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Tracking events ────────────────────────────────────────────────────
+    match /tracking_events/{eventId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Payments ───────────────────────────────────────────────────────────
+    // Clients may READ their own payment history. All writes happen
+    // server-side via the Firebase Admin SDK (Paystack init/verify/webhook).
+    match /payments/{paymentId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // ── Website content (publicly readable, admin-editable) ────────────────
+    match /services/{serviceId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /faqs/{faqId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /site_settings/{settingId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Notifications ──────────────────────────────────────────────────────
+    match /notifications/{notificationId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Contact messages ───────────────────────────────────────────────────
+    match /contact_messages/{messageId} {
+      // Anyone may send a message, but only with well-formed, size-limited fields.
+      allow create: if request.resource.data.keys().hasAll(['name', 'email', 'subject', 'message'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email.matches('.+@.+\\..+')
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() <= 200
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 5
+        && request.resource.data.message.size() <= 5000;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #ffffff;
+}
+
+::selection {
+  background-color: #ff8500;
+  color: #ffffff;
+}
+
+/* Slim, brand-tinted scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #f5f8fd;
+}
+::-webkit-scrollbar-thumb {
+  background: #082b5b;
+  border-radius: 8px;
+  border: 2px solid #f5f8fd;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #ff8500;
+}
+
+/* Hide number input spinners for a cleaner look */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}

@@ -1,0 +1,53 @@
+rules_version = '2';
+
+// OBA International Ltd — Firebase Storage rules
+// • Booking documents: authenticated users upload to their own folder.
+// • Website images: admins only.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Booking attachments — owner or admin, max 10 MB, safe file types only.
+    // NOTE: each allow statement is OR-ed, so the ownership and the file
+    // size/type checks must live in the SAME condition.
+    function canWriteBookingFiles(userId) {
+      return (isSignedIn() && request.auth.uid == userId) || isAdmin();
+    }
+
+    function isAllowedDocument() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType in [
+          'application/pdf',
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
+    }
+
+    match /bookings/{userId}/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update: if canWriteBookingFiles(userId) && isAllowedDocument();
+      allow delete: if canWriteBookingFiles(userId);
+    }
+
+    // Website images — admin upload, public read.
+    match /website/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'];
+      allow delete: if isAdmin();
+    }
+  }
+}
